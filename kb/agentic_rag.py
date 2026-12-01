@@ -84,8 +84,30 @@ def _context(evidence: dict[str, dict]) -> str:
 def judge(question: str, evidence: dict[str, dict], history: list[dict]) -> dict:
     """Ask the fast model for a sufficiency verdict + next action. Always returns a dict with
     keys sufficient (bool), missing (str), action (str), arg (str)."""
-    # Part 3 — TODO: build the prompt (question, evidence, previous actions), call llm.chat with
-    raise NotImplementedError("TODO(Part 3): build the prompt (question, evidence, previous actions), call llm.chat with")
+    hist_lines = [f"- {h['action']}({h.get('arg', '')})" for h in history]
+    hist_text = "\n".join(hist_lines) if hist_lines else "(none)"
+    ctx = _context(evidence) or "(none)"
+    prompt = (
+        f"Question: {question}\n\n"
+        f"Previous actions:\n{hist_text}\n\n"
+        f"Evidence collected so far:\n{ctx}"
+    )
+    raw = llm.chat(prompt, system=JUDGE_SYSTEM, tier="fast", max_tokens=300)
+    parsed = llm.parse_json(raw, default={})
+    if not isinstance(parsed, dict):
+        parsed = {}
+    sufficient = bool(parsed.get("sufficient", False))
+    action = str(parsed.get("action", "answer")).strip()
+    if action not in ("answer", "search", "open_page", "follow_links"):
+        action = "answer"
+    if sufficient:
+        action = "answer"
+    return {
+        "sufficient": sufficient,
+        "missing": str(parsed.get("missing", "")),
+        "action": action,
+        "arg": str(parsed.get("arg", "")),
+    }
 
 
 def answer(question: str, max_steps: int = 4) -> dict:
@@ -98,8 +120,36 @@ def answer(question: str, max_steps: int = 4) -> dict:
     3. generate(question, context). Record whether the last verdict was sufficient: that is the
        signal for *selective generation* (you may abstain when it is False).
     """
-    # Part 3 — TODO: implement the loop described above
-    raise NotImplementedError("TODO(Part 3): implement the loop described above")
+    evidence: dict[str, dict] = {c["id"]: c for c in tool_search(question)}
+    trace: list[dict] = []
+    for _ in range(max_steps):
+        verdict = judge(question, evidence, trace)
+        entry = dict(verdict)
+        entry["added"] = []
+        trace.append(entry)
+        if verdict["action"] == "answer":
+            break
+        tool_fn = TOOLS.get(verdict["action"])
+        items = tool_fn(verdict["arg"]) if tool_fn else []
+        added = []
+        for item in items:
+            if item["id"] not in evidence:
+                evidence[item["id"]] = item
+                added.append(item["id"])
+        entry["added"] = added
+        if not added:
+            break
+    context = _context(evidence)
+    sufficient = bool(trace and trace[-1]["sufficient"])
+    pages = list(dict.fromkeys(c["slug"] for c in evidence.values()))
+    return {
+        "answer": generate(question, context),
+        "pages": pages,
+        "steps": len(trace),
+        "sufficient": sufficient,
+        "trace": trace,
+        "context_tokens": llm.approx_tokens(context),
+    }
 
 
 if __name__ == "__main__":

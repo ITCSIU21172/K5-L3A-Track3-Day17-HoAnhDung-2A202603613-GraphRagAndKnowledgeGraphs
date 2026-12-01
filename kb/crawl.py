@@ -28,6 +28,7 @@ import time
 import urllib.request
 from html import unescape
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from . import config
@@ -186,7 +187,7 @@ def read_page(path) -> dict:
         meta[key.strip()] = value.strip()
     for key in ("links", "symbols"):
         meta[key] = [v for v in meta.get(key, "").split(", ") if v]
-    meta["slug"] = str(path).rsplit("/", 1)[-1][:-3]
+    meta["slug"] = Path(path).stem
     meta["markdown"] = body
     return meta
 
